@@ -230,7 +230,7 @@ class TestHistoricalEvidence:
         submission.show_historical_evidence(evidence)
 
         ui.expander.assert_called_once_with(
-            "Historical Record 1 Â· 12"
+            "Historical Record 1 · 12"
         )
 
         ui.write.assert_any_call(
@@ -512,7 +512,7 @@ class TestAgentResultDisplays:
         })
 
         self.ui.expander.assert_called_once_with(
-            "Historical Match 1 Â· 15"
+            "Historical Match 1 · 15"
         )
 
         self.ui.write.assert_any_call(
