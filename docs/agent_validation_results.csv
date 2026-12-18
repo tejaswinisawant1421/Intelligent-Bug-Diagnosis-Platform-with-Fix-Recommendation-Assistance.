@@ -1,0 +1,21 @@
+test_name,expected_category,actual_category,category_result,expected_severity,actual_severity,severity_result,expected_priority,actual_priority,priority_result,expected_log_type,actual_log_type,log_result
+Payment Gateway,Payment Gateway,Payment Gateway,PASS,High,High,PASS,High,High,PASS,Payment Gateway Error,Payment Gateway Error,PASS
+Database Connection,Database,Database,PASS,High,High,PASS,High,High,PASS,Database Error,Database Error,PASS
+Authentication,Authentication,Authentication,PASS,High,High,PASS,High,High,PASS,Authentication Error,Authentication Error,PASS
+File Handling,File Handling,File Handling,PASS,High,High,PASS,High,High,PASS,File Handling Error,File Handling Error,PASS
+Performance,Performance,Performance,PASS,Medium,Medium,PASS,Medium,Medium,PASS,Performance Error,Performance Error,PASS
+User Interface,User Interface,User Interface,PASS,High,High,PASS,High,High,PASS,General Application Error,General Application Error,PASS
+External Service,External Service,External Service,PASS,High,High,PASS,High,High,PASS,General Application Error,General Application Error,PASS
+Application Error,Application Error,Application Error,PASS,High,High,PASS,High,High,PASS,General Application Error,General Application Error,PASS
+General Bug,General,General,PASS,Low,Low,PASS,Low,Low,PASS,No Logs Provided,No Logs Provided,PASS
+Critical System Failure,General,General,PASS,Critical,Critical,PASS,Urgent,Urgent,PASS,General Application Error,General Application Error,PASS
+Python ValueError,Application Error,Application Error,PASS,High,High,PASS,High,High,PASS,General Application Error,General Application Error,PASS
+Java Null Pointer,Application Error,Application Error,PASS,High,High,PASS,High,High,PASS,General Application Error,General Application Error,PASS
+JavaScript Runtime Error,Application Error,Application Error,PASS,High,Low,FAIL,High,Low,FAIL,General Application Error,General Application Error,PASS
+HTTP 500,Application Error,Application Error,PASS,High,High,PASS,High,High,PASS,Server Error,Server Error,PASS
+HTTP 404,General,General,PASS,Low,Low,PASS,Low,Low,PASS,Resource Not Found Error,Resource Not Found Error,PASS
+Database Timeout,Database,Database,PASS,Medium,Medium,PASS,Medium,Medium,PASS,Database Error,Database Error,PASS
+File Permission Error,File Handling,File Handling,PASS,High,High,PASS,High,High,PASS,File Handling Error,File Handling Error,PASS
+Payment Declined,Payment Gateway,Payment Gateway,PASS,High,Low,FAIL,High,Low,FAIL,Payment Gateway Error,Payment Gateway Error,PASS
+Connection Refused,External Service,External Service,PASS,High,High,PASS,High,High,PASS,Connection Error,Connection Error,PASS
+Description Only,Performance,Performance,PASS,Medium,Medium,PASS,Medium,Medium,PASS,No Logs Provided,No Logs Provided,PASS

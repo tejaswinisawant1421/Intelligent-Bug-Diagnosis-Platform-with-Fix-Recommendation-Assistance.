@@ -1,0 +1,10 @@
+streamlit
+pandas
+numpy
+python-dotenv
+fastapi
+uvicorn
+python-multipart
+chromadb
+sentence-transformers
+pytest

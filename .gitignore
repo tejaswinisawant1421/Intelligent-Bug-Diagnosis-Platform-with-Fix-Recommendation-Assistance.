@@ -1,0 +1,60 @@
+
+# Python environments
+venv/
+.venv/
+
+# Python cache and test cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Databases and backups
+*.db
+*.sqlite
+*.sqlite3
+*.bak
+*backup*
+
+# ChromaDB
+data/chroma_db/
+data/chroma_db_backup/
+data/chroma_kb_test_db/
+chroma_kb_test_db/
+
+# Generated embeddings
+*.npy
+*.bin
+
+# Processed datasets
+data/processed/*
+!data/processed/.gitkeep
+
+# Historical source datasets
+data/raw/*
+!data/raw/.gitkeep
+!data/raw/*.csv
+
+# Editor and temporary files
+.vscode/
+*.log
+*.zip
+# Historical source datasets
+data/raw/*
+!data/raw/.gitkeep
+# Local ChromaDB inspection utility
+inspect_chroma.py
+# Excluded documentation drafts and outdated files
+docs/architecture.md.docx
+docs/agent_responsibilities.md
+docs/database_schema.md
+docs/research.md
+docs/workflow.md
+
+# Microsoft Word temporary files
+docs/~$*.docx
