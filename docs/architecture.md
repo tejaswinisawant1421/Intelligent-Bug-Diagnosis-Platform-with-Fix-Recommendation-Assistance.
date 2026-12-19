@@ -411,6 +411,7 @@ Intelligent-Bug-Diagnosis-Platform/
 ├── .gitignore
 ├── README.md
 └── requirements.txt
+
 ## 10. Testing and Validation
 
 The project includes automated tests to validate the behavior of its agents, application modules, and supporting components.

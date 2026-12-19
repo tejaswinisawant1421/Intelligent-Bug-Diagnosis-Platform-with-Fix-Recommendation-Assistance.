@@ -1,92 +1,199 @@
-import sqlite3
-import json
-from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent / "bug_reports.db"
+import os
+import json
+import sqlite3
+from pathlib import Path
+from contextlib import contextmanager
+
+import psycopg
+from psycopg.rows import dict_row
+from dotenv import load_dotenv
+
+
+# =========================================================
+# DATABASE CONFIGURATION
+# =========================================================
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+DB_PATH = PROJECT_ROOT / "database" / "bug_reports.db"
+DEFAULT_DB_PATH = DB_PATH
+
+load_dotenv(PROJECT_ROOT / ".env")
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+
+def _use_sqlite():
+    """
+    Use SQLite when tests replace DB_PATH.
+    Use Supabase PostgreSQL during normal application execution.
+    """
+    return Path(DB_PATH) != Path(DEFAULT_DB_PATH)
 
 
 def get_connection():
-    connection = sqlite3.connect(DB_PATH)
-    connection.row_factory = sqlite3.Row
-    return connection
+    """Return the appropriate database connection."""
 
+    if _use_sqlite():
+        connection = sqlite3.connect(DB_PATH)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    if not DATABASE_URL:
+        raise RuntimeError(
+            "DATABASE_URL is missing. Add it to the project .env file."
+        )
+
+    return psycopg.connect(
+        DATABASE_URL,
+        connect_timeout=20
+    )
+
+
+@contextmanager
+def _managed_connection():
+    """Manage transactions and close connections safely."""
+
+    connection = get_connection()
+
+    try:
+        yield connection
+        connection.commit()
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+
+# =========================================================
+# INITIALIZE DATABASE
+# =========================================================
 
 def initialize_database():
 
-    connection = get_connection()
-    cursor = connection.cursor()
+    # -----------------------------------------------------
+    # SQLITE: USED BY AUTOMATED TESTS
+    # -----------------------------------------------------
 
-    # Create bug reports table
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS bug_reports (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            description TEXT NOT NULL,
-            steps_to_reproduce TEXT,
-            expected_result TEXT,
-            actual_result TEXT,
-            severity TEXT,
-            priority TEXT,
-            log_text TEXT,
-            attachment_name TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    if _use_sqlite():
+
+        Path(DB_PATH).parent.mkdir(
+            parents=True,
+            exist_ok=True
         )
-    """)
 
-    # Add diagnosis_results column to existing database
-    cursor.execute("PRAGMA table_info(bug_reports)")
-    columns = [row["name"] for row in cursor.fetchall()]
+        with _managed_connection() as connection:
 
-    if "diagnosis_results" not in columns:
-        cursor.execute("""
-            ALTER TABLE bug_reports
-            ADD COLUMN diagnosis_results TEXT
-        """)
+            cursor = connection.cursor()
 
-    # Add diagnosis status column
-    if "diagnosis_status" not in columns:
-        cursor.execute("""
-            ALTER TABLE bug_reports
-            ADD COLUMN diagnosis_status TEXT DEFAULT 'Pending'
-        """)
-    # Add resolution tracking columns
-    if "resolution_status" not in columns:
-        cursor.execute("""
-            ALTER TABLE bug_reports
-            ADD COLUMN resolution_status TEXT DEFAULT 'Pending'
-        """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS bug_reports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    steps_to_reproduce TEXT,
+                    expected_result TEXT,
+                    actual_result TEXT,
+                    severity TEXT,
+                    priority TEXT,
+                    log_text TEXT,
+                    attachment_name TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
 
-    if "confirmed_fix" not in columns:
-        cursor.execute("""
-            ALTER TABLE bug_reports
-            ADD COLUMN confirmed_fix TEXT DEFAULT ''
-        """)
+            cursor.execute("PRAGMA table_info(bug_reports)")
 
-    if "kb_approved" not in columns:
-        cursor.execute("""
-            ALTER TABLE bug_reports
-            ADD COLUMN kb_approved INTEGER DEFAULT 0
-        """)
-    connection.commit()
-    connection.close()
+            columns = {
+                row["name"]
+                for row in cursor.fetchall()
+            }
+
+            new_columns = {
+                "diagnosis_results": "TEXT",
+                "diagnosis_status": "TEXT DEFAULT 'Pending'",
+                "resolution_status": "TEXT DEFAULT 'Pending'",
+                "confirmed_fix": "TEXT DEFAULT ''",
+                "kb_approved": "INTEGER DEFAULT 0"
+            }
+
+            for column, definition in new_columns.items():
+
+                if column not in columns:
+
+                    cursor.execute(
+                        f"ALTER TABLE bug_reports "
+                        f"ADD COLUMN {column} {definition}"
+                    )
+
+        return
+
+    # -----------------------------------------------------
+    # SUPABASE POSTGRESQL: PRODUCTION
+    # -----------------------------------------------------
+
+    required_columns = {
+        "id",
+        "title",
+        "description",
+        "steps_to_reproduce",
+        "expected_result",
+        "actual_result",
+        "severity",
+        "priority",
+        "log_text",
+        "attachment_name",
+        "created_at",
+        "diagnosis_results",
+        "diagnosis_status",
+        "resolution_status",
+        "confirmed_fix",
+        "kb_approved"
+    }
+
+    with _managed_connection() as connection:
+
+        with connection.cursor() as cursor:
+
+            cursor.execute("""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'bug_reports'
+            """)
+
+            existing_columns = {
+                row[0]
+                for row in cursor.fetchall()
+            }
+
+    if not existing_columns:
+        raise RuntimeError(
+            "Supabase table public.bug_reports was not found."
+        )
+
+    missing_columns = required_columns - existing_columns
+
+    if missing_columns:
+        raise RuntimeError(
+            "Missing columns in Supabase bug_reports table: "
+            + ", ".join(sorted(missing_columns))
+        )
+
+    print("Supabase database initialized successfully.")
+
+
+# =========================================================
+# SAVE BUG REPORT
+# =========================================================
+
 def save_bug_report(bug):
-    connection = get_connection()
-    cursor = connection.cursor()
-    cursor.execute("""
-        INSERT INTO bug_reports (
-            title,
-            description,
-            steps_to_reproduce,
-            expected_result,
-            actual_result,
-            severity,
-            priority,
-            log_text,
-            attachment_name,
-            diagnosis_status
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
+
+    values = (
         bug.get("title", "Untitled Bug"),
         bug.get("description", ""),
         bug.get("steps_to_reproduce", ""),
@@ -97,107 +204,217 @@ def save_bug_report(bug):
         bug.get("log_text", ""),
         bug.get("attachment_name"),
         "Pending"
-    ))
-    bug_id = cursor.lastrowid
-    connection.commit()
-    connection.close()
+    )
+
+    with _managed_connection() as connection:
+
+        cursor = connection.cursor()
+
+        if _use_sqlite():
+
+            cursor.execute("""
+                INSERT INTO bug_reports (
+                    title, description, steps_to_reproduce,
+                    expected_result, actual_result, severity,
+                    priority, log_text, attachment_name,
+                    diagnosis_status
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, values)
+
+            bug_id = cursor.lastrowid
+
+        else:
+
+            cursor.execute("""
+                INSERT INTO public.bug_reports (
+                    title, description, steps_to_reproduce,
+                    expected_result, actual_result, severity,
+                    priority, log_text, attachment_name,
+                    diagnosis_status
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s
+                )
+                RETURNING id
+            """, values)
+
+            bug_id = cursor.fetchone()[0]
+
     return bug_id
+
+
+# =========================================================
+# SAVE DIAGNOSIS RESULTS
+# =========================================================
+
 def save_diagnosis_results(bug_id, diagnosis_results):
-    connection = get_connection()
-    cursor = connection.cursor()
-    # Extract triage predictions
+
     triage = diagnosis_results.get("triage", {})
+
     severity = triage.get(
-        "suggested_severity", "Unknown"
+        "suggested_severity",
+        "Unknown"
     )
+
     priority = triage.get(
-        "suggested_priority", "Unknown"
+        "suggested_priority",
+        "Unknown"
     )
-    # Convert complete diagnosis into JSON
+
     diagnosis_json = json.dumps(
         diagnosis_results,
         default=str
     )
-    cursor.execute("""
-        UPDATE bug_reports
-        SET diagnosis_results = ?,
-            diagnosis_status = ?,
-            severity = ?,
-            priority = ?
-        WHERE id = ?
-    """, (
-        diagnosis_json,
-        "Completed",
-        severity,
-        priority,
-        bug_id
-    ))
-    connection.commit()
-    connection.close()
-def get_all_bug_reports():
-    connection = get_connection()
-    cursor = connection.cursor()
-    cursor.execute("""
-        SELECT id, title, severity, priority, created_at
-        FROM bug_reports
-        ORDER BY id DESC
-    """)
 
-    reports = cursor.fetchall()
-    connection.close()
+    with _managed_connection() as connection:
+
+        cursor = connection.cursor()
+
+        placeholder = "?" if _use_sqlite() else "%s"
+
+        cursor.execute(f"""
+            UPDATE {"bug_reports" if _use_sqlite() else "public.bug_reports"}
+            SET diagnosis_results = {placeholder},
+                diagnosis_status = {placeholder},
+                severity = {placeholder},
+                priority = {placeholder}
+            WHERE id = {placeholder}
+        """, (
+            diagnosis_json,
+            "Completed",
+            severity,
+            priority,
+            bug_id
+        ))
+
+
+# =========================================================
+# GET ALL BUG REPORTS
+# =========================================================
+
+def get_all_bug_reports():
+
+    with _managed_connection() as connection:
+
+        cursor = connection.cursor()
+
+        table = (
+            "bug_reports"
+            if _use_sqlite()
+            else "public.bug_reports"
+        )
+
+        cursor.execute(f"""
+            SELECT id, title, severity, priority, created_at
+            FROM {table}
+            ORDER BY id DESC
+        """)
+
+        reports = cursor.fetchall()
 
     return reports
 
 
+# =========================================================
+# GET SINGLE BUG REPORT
+# =========================================================
 def get_bug_report_by_id(bug_id):
 
-    connection = get_connection()
-    cursor = connection.cursor()
+    with _managed_connection() as connection:
 
-    cursor.execute("""
-        SELECT *
-        FROM bug_reports
-        WHERE id = ?
-    """, (bug_id,))
+        if _use_sqlite():
 
-    report = cursor.fetchone()
-    connection.close()
+            cursor = connection.cursor()
+
+            cursor.execute("""
+                SELECT *
+                FROM bug_reports
+                WHERE id = ?
+            """, (bug_id,))
+
+            report = cursor.fetchone()
+
+        else:
+
+            with connection.cursor(row_factory=dict_row) as cursor:
+
+                cursor.execute("""
+                    SELECT *
+                    FROM public.bug_reports
+                    WHERE id = %s
+                """, (bug_id,))
+
+                report = cursor.fetchone()
 
     if report is None:
         return None
 
     report = dict(report)
 
-    if report.get("diagnosis_results"):
-        report["diagnosis_results"] = json.loads(
-            report["diagnosis_results"]
-        )
+    diagnosis = report.get("diagnosis_results")
+
+    if diagnosis is None or diagnosis == "":
+        report["diagnosis_results"] = None
+
+    else:
+        try:
+            report["diagnosis_results"] = json.loads(diagnosis)
+
+        except (json.JSONDecodeError, TypeError):
+            report["diagnosis_results"] = {}
 
     return report
+# =========================================================
+# GET ALL BUG REPORTS WITH DIAGNOSIS
+# =========================================================
 
 def get_all_bug_reports_with_diagnosis():
-    connection = get_connection()
-    cursor = connection.cursor()
 
-    cursor.execute("""
-        SELECT *
-        FROM bug_reports
-        ORDER BY id DESC
-    """)
+    with _managed_connection() as connection:
 
-    reports = cursor.fetchall()
-    connection.close()
+        if _use_sqlite():
+
+            cursor = connection.cursor()
+
+            cursor.execute("""
+                SELECT *
+                FROM bug_reports
+                ORDER BY id DESC
+            """)
+
+            reports = cursor.fetchall()
+
+        else:
+
+            with connection.cursor(
+                row_factory=dict_row
+            ) as cursor:
+
+                cursor.execute("""
+                    SELECT *
+                    FROM public.bug_reports
+                    ORDER BY id DESC
+                """)
+
+                reports = cursor.fetchall()
 
     processed_reports = []
 
     for report in reports:
+
         report = dict(report)
 
         diagnosis = report.get("diagnosis_results")
 
         if diagnosis:
+
             try:
-                report["diagnosis_results"] = json.loads(diagnosis)
+                report["diagnosis_results"] = json.loads(
+                    diagnosis
+                )
+
             except (json.JSONDecodeError, TypeError):
                 report["diagnosis_results"] = {}
 
@@ -207,38 +424,65 @@ def get_all_bug_reports_with_diagnosis():
         processed_reports.append(report)
 
     return processed_reports
+
+
+# =========================================================
+# UPDATE BUG RESOLUTION
+# =========================================================
+
 def update_bug_resolution(bug_id, confirmed_fix):
-    connection = get_connection()
-    cursor = connection.cursor()
 
-    cursor.execute("""
-        UPDATE bug_reports
-        SET resolution_status = 'Resolved',
-            confirmed_fix = ?,
-            kb_approved = 0
-        WHERE id = ?
-    """, (confirmed_fix, bug_id))
+    table = (
+        "bug_reports"
+        if _use_sqlite()
+        else "public.bug_reports"
+    )
 
-    connection.commit()
-    connection.close()
+    placeholder = "?" if _use_sqlite() else "%s"
 
+    with _managed_connection() as connection:
+
+        cursor = connection.cursor()
+
+        cursor.execute(f"""
+            UPDATE {table}
+            SET resolution_status = 'Resolved',
+                confirmed_fix = {placeholder},
+                kb_approved = 0
+            WHERE id = {placeholder}
+        """, (
+            confirmed_fix,
+            bug_id
+        ))
+
+
+# =========================================================
+# APPROVE BUG FOR KNOWLEDGE BASE
+# =========================================================
 
 def approve_bug_for_knowledge_base(bug_id):
-    connection = get_connection()
-    cursor = connection.cursor()
 
-    cursor.execute("""
-        UPDATE bug_reports
-        SET kb_approved = 1
-        WHERE id = ?
-          AND resolution_status = 'Resolved'
-          AND confirmed_fix IS NOT NULL
-          AND TRIM(confirmed_fix) != ''
-    """ , (bug_id,))
+    table = (
+        "bug_reports"
+        if _use_sqlite()
+        else "public.bug_reports"
+    )
 
-    approved = cursor.rowcount > 0
+    placeholder = "?" if _use_sqlite() else "%s"
 
-    connection.commit()
-    connection.close()
+    with _managed_connection() as connection:
+
+        cursor = connection.cursor()
+
+        cursor.execute(f"""
+            UPDATE {table}
+            SET kb_approved = 1
+            WHERE id = {placeholder}
+              AND resolution_status = 'Resolved'
+              AND confirmed_fix IS NOT NULL
+              AND TRIM(confirmed_fix) != ''
+        """, (bug_id,))
+
+        approved = cursor.rowcount > 0
 
     return approved
