@@ -24,6 +24,34 @@ load_dotenv(PROJECT_ROOT / ".env")
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 
+def _get_database_url():
+    """
+    Get Supabase connection string.
+
+    Priority:
+    1. Environment variable / local .env
+    2. Streamlit Cloud Secrets
+    """
+
+    database_url = os.getenv("DATABASE_URL") or DATABASE_URL
+
+    if database_url:
+        return database_url
+
+    try:
+        import streamlit as st
+
+        database_url = st.secrets.get("DATABASE_URL")
+
+        if database_url:
+            return database_url
+
+    except Exception:
+        pass
+
+    return None
+
+
 def _use_sqlite():
     """
     Use SQLite when tests replace DB_PATH.
@@ -40,13 +68,16 @@ def get_connection():
         connection.row_factory = sqlite3.Row
         return connection
 
-    if not DATABASE_URL:
+    database_url = _get_database_url()
+
+    if not database_url:
         raise RuntimeError(
-            "DATABASE_URL is missing. Add it to the project .env file."
+            "DATABASE_URL is missing. Configure it in "
+            "Streamlit Cloud Secrets or the local .env file."
         )
 
     return psycopg.connect(
-        DATABASE_URL,
+        database_url,
         connect_timeout=20
     )
 
@@ -320,6 +351,7 @@ def get_all_bug_reports():
 # =========================================================
 # GET SINGLE BUG REPORT
 # =========================================================
+
 def get_bug_report_by_id(bug_id):
 
     with _managed_connection() as connection:
@@ -366,6 +398,8 @@ def get_bug_report_by_id(bug_id):
             report["diagnosis_results"] = {}
 
     return report
+
+
 # =========================================================
 # GET ALL BUG REPORTS WITH DIAGNOSIS
 # =========================================================
